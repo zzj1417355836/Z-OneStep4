@@ -99,6 +99,8 @@ import com.sangluo.onestep.ui.background.BlurredBackgroundView;
 import com.sangluo.onestep.ui.gesture.CornerTriggerGesturePolicy;
 import com.sangluo.onestep.ui.settings.SettingsPanelController;
 import com.sangluo.onestep.ui.topbar.TopPanelController;
+import com.sangluo.onestep.feature.search.AppSearchIndex;
+import com.sangluo.onestep.ui.widget.DesktopSearchPanel;
 import com.sangluo.onestep.ui.widget.AppShortcutView;
 import com.sangluo.onestep.ui.widget.FixedViewportFrameLayout;
 import com.sangluo.onestep.ui.widget.PagingHorizontalScrollView;
@@ -264,6 +266,9 @@ public class MainActivity extends Activity {
     private final Map<String, Intent> routedLaunchIntents = new HashMap<>();
     private PendingImageSharePromotion pendingImageSharePromotion;
 
+    private DesktopSearchPanel desktopSearch;
+    private int previousSoftInputMode;
+    private AppSearchIndex<LauncherApp> searchIndex;
     private List<LauncherApp> launcherApps = Collections.emptyList();
     private List<LauncherApp> orderedTopAppCandidates = Collections.emptyList();
     private List<LauncherApp> topAppStripApps = Collections.emptyList();
@@ -359,6 +364,18 @@ public class MainActivity extends Activity {
                 public View createDesktopHome() {
                     return oneStepDesktopSelected
                             ? MainActivity.this.createDesktopHome() : null;
+                }
+
+                @Override
+                public void openDesktopSearch(int slot) {
+                    MainActivity.this.openDesktopSearch(slot);
+                }
+
+                @Override
+                public void closeDesktopSearch(OneStepWindowView owner) {
+                    if (desktopSearch != null && desktopSearch.getParent() == owner) {
+                        dismissDesktopSearch();
+                    }
                 }
 
                 @Override
@@ -764,6 +781,7 @@ public class MainActivity extends Activity {
         // The notification listener normally starts this process before HOME is opened, so its
         // warmed catalog can be rendered in the first frame without another icon scan.
         launcherApps = LauncherAppRepository.getCachedLauncherApps();
+        updateSearchIndex();
         recordLauncherIconConfiguration();
         reconcileTopAppListConfiguration();
         loadBuiltInDesktopAppsForStartup();
@@ -1145,6 +1163,7 @@ public class MainActivity extends Activity {
         }
 
         launcherApps = refreshedApps;
+        updateSearchIndex();
         reconcileTopAppListConfiguration();
         Map<String, LauncherApp> refreshedByInstance = new HashMap<>();
         Map<String, LauncherApp> refreshedByPackage = new HashMap<>();
@@ -1261,6 +1280,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        dismissDesktopSearch();
         activityLifecycleResumed = false;
         if (nonDefaultDisplayHomeRelay || directBootHome || !fullHomeInitialized) {
             super.onPause();
@@ -3772,6 +3792,69 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void updateSearchIndex() {
+        List<LauncherApp> snapshot = launcherApps;
+        // Make new entries searchable by label immediately while ICU warms up off the UI thread.
+        setSearchIndex(new AppSearchIndex<>(snapshot, app -> app.label));
+        if (snapshot.isEmpty()) {
+            return;
+        }
+        launcherIconExecutor.execute(() -> {
+            try {
+                android.icu.text.Transliterator pinyin =
+                        android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII");
+                Map<String, String> syllables = new HashMap<>();
+                AppSearchIndex<LauncherApp> index = new AppSearchIndex<>(snapshot, app -> app.label,
+                        text -> syllables.computeIfAbsent(text, pinyin::transliterate));
+                mainHandler.post(() -> {
+                    if (!activityDestroyed && launcherApps == snapshot) {
+                        setSearchIndex(index);
+                    }
+                });
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Pinyin unavailable, using app labels", e);
+            }
+        });
+    }
+
+    private void setSearchIndex(AppSearchIndex<LauncherApp> index) {
+        searchIndex = index;
+        if (desktopSearch != null) {
+            desktopSearch.setIndex(index);
+        }
+    }
+
+    private void openDesktopSearch(int slot) {
+        if (!oneStepDesktopSelected || !isDesktopHomeSlot(slot) || isWindowAnimationRunning()
+                || !activateMainPane(slot, false) || desktopSearch != null) {
+            return;
+        }
+        desktopSearch = new DesktopSearchPanel(this, desktopGridColumns,
+                getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp(), app -> {
+                    dismissDesktopSearch();
+                    addOrFocusApp(app);
+                }, this::dismissDesktopSearch);
+        desktopSearch.setIndex(searchIndex);
+        previousSoftInputMode = getWindow().getAttributes().softInputMode;
+        getWindow().setSoftInputMode((previousSoftInputMode
+                & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        windowViews[slot].showInternalOverlay(desktopSearch);
+    }
+
+    private boolean dismissDesktopSearch() {
+        if (desktopSearch == null) {
+            return false;
+        }
+        DesktopSearchPanel panel = desktopSearch;
+        desktopSearch = null;
+        if (panel.getParent() instanceof OneStepWindowView) {
+            ((OneStepWindowView) panel.getParent()).hideInternalOverlay(panel);
+        }
+        getWindow().setSoftInputMode(previousSoftInputMode);
+        return true;
+    }
+
     private View createDesktopHome() {
         FixedViewportFrameLayout page = new FixedViewportFrameLayout(this);
         page.setCropToFill(true);
@@ -4034,6 +4117,7 @@ public class MainActivity extends Activity {
         boolean desktopChanged = previousDesktop == null
                 || !previousDesktop.isSameInstance(resolved);
         builtInDesktopApp = resolved;
+        dismissDesktopSearch();
         oneStepDesktopSelected = false;
         settingsStore.saveBuiltInDesktopComponent(resolved.componentName);
         boolean replaced = false;
@@ -7393,6 +7477,9 @@ public class MainActivity extends Activity {
     }
 
     private boolean handleOverlayBack() {
+        if (dismissDesktopSearch()) {
+            return true;
+        }
         if (isInternalSettingsVisible()) {
             hideInternalSettingsPage();
             return true;
@@ -7931,6 +8018,7 @@ public class MainActivity extends Activity {
         } else {
             return false;
         }
+        dismissDesktopSearch();
         activeMainSlot = newMainSlot;
         EmbeddedAppHost oldHost = embeddedHosts[oldMainSlot];
         if (oldHost instanceof RootVirtualDisplayHost) {
@@ -8106,6 +8194,7 @@ public class MainActivity extends Activity {
         if (oldHost instanceof RootVirtualDisplayHost) {
             ((RootVirtualDisplayHost) oldHost).depriveHostedInputFocus();
         }
+        dismissDesktopSearch();
         activeMainSlot = slot;
         EmbeddedAppHost newHost = embeddedHosts[slot];
         if (newHost instanceof RootVirtualDisplayHost) {

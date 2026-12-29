@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
@@ -13,12 +14,17 @@ import android.widget.ImageView;
 
 import com.sangluo.onestep.R;
 import com.sangluo.onestep.model.LauncherApp;
+import com.sangluo.onestep.ui.gesture.DesktopPullGesture;
 import com.sangluo.onestep.ui.widget.FixedViewportFrameLayout;
 
 /** Window frame that switches between desktop, placeholder, overlay, and live app content. */
 public final class OneStepWindowView extends FrameLayout {
     public interface Callbacks {
         View createDesktopHome();
+
+        void openDesktopSearch(int slot);
+
+        void closeDesktopSearch(OneStepWindowView owner);
 
         void configureDesktopHomeViewport(OneStepWindowView windowView);
 
@@ -42,6 +48,7 @@ public final class OneStepWindowView extends FrameLayout {
     }
 
     private final Callbacks callbacks;
+    private final DesktopPullGesture desktopPull;
     private boolean mainWindow;
     private boolean mainWindowModeInitialized;
     private int slot = -1;
@@ -62,6 +69,8 @@ public final class OneStepWindowView extends FrameLayout {
         super(context);
         this.mainWindow = mainWindow;
         this.callbacks = callbacks;
+        desktopPull = new DesktopPullGesture(
+                ViewConfiguration.get(context).getScaledTouchSlop(), dp(60));
         setClipToOutline(false);
         setClipChildren(true);
         setClipToPadding(true);
@@ -98,6 +107,37 @@ public final class OneStepWindowView extends FrameLayout {
         if (!mainWindow && slot >= 0) {
             return handleSideWindowTouch(event);
         }
+        int action = event.getActionMasked();
+        boolean canPull = mainWindow && isDesktopHomeShown() && !hasInternalOverlay();
+        if (action == MotionEvent.ACTION_DOWN) {
+            desktopPull.start(event.getRawX(), event.getRawY());
+            if (!canPull) {
+                desktopPull.cancel();
+            }
+        } else {
+            if (!canPull || action == MotionEvent.ACTION_POINTER_DOWN
+                    || action == MotionEvent.ACTION_CANCEL) {
+                desktopPull.cancel();
+            } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+                boolean wasCaptured = desktopPull.isCaptured();
+                boolean open = desktopPull.move(event.getRawX(), event.getRawY());
+                if (!wasCaptured && desktopPull.isCaptured()) {
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    try {
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                    } finally {
+                        cancel.recycle();
+                    }
+                }
+                if (open) {
+                    callbacks.openDesktopSearch(slot);
+                }
+            }
+            if (desktopPull.isCaptured()) {
+                return true;
+            }
+        }
         return super.dispatchTouchEvent(event);
     }
 
@@ -124,6 +164,7 @@ public final class OneStepWindowView extends FrameLayout {
     }
 
     public void showInternalOverlay(View overlay) {
+        callbacks.closeDesktopSearch(this);
         ViewParent parent = overlay.getParent();
         if (parent instanceof OneStepWindowView) {
             ((OneStepWindowView) parent).hideInternalOverlay(overlay);
@@ -189,6 +230,9 @@ public final class OneStepWindowView extends FrameLayout {
         }
         this.mainWindow = mainWindow;
         mainWindowModeInitialized = true;
+        if (!mainWindow) {
+            callbacks.closeDesktopSearch(this);
+        }
         if (placeholder.getVisibility() == VISIBLE) {
             applyMainWindowPlaceholderStyle();
         }
@@ -206,6 +250,9 @@ public final class OneStepWindowView extends FrameLayout {
         if (desktopHome != null) {
             placeholder.addView(desktopHome, 0, matchFrame());
             desktopHome.setVisibility(desktopHomeShown ? VISIBLE : GONE);
+        }
+        if (desktopHome == null) {
+            callbacks.closeDesktopSearch(this);
         }
         setMainWindowMode(mainWindow);
         if (desktopHomeShown && desktopHome != null) {
@@ -238,6 +285,9 @@ public final class OneStepWindowView extends FrameLayout {
 
     private void applyBoundContent() {
         boolean showDesktopHome = desktopHomeShown && desktopHome != null;
+        if (!showDesktopHome) {
+            callbacks.closeDesktopSearch(this);
+        }
         placeholder.setBorderVisible(!showDesktopHome);
         int placeholderInset = showDesktopHome ? 0 : dp(1);
         if (placeholder.getPaddingLeft() != placeholderInset) {

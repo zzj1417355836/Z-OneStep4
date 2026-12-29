@@ -5,7 +5,7 @@
 <h1 align="center">Z-onestep4</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.11-4caf50" alt="当前版本 1.0.11">
+  <img src="https://img.shields.io/badge/Version-1.0.11.1-4caf50" alt="当前版本 1.0.11.1">
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84" alt="支持 Android 10 及以上版本">
   <img src="https://img.shields.io/badge/API-29--36-1976d2" alt="Android API 29 至 36">
   <img src="https://img.shields.io/badge/Root-Required-e53935" alt="需要 Root 或系统特权权限">
@@ -28,6 +28,12 @@
 <p align="center">
   如果 Z-onestep4 对你有帮助，欢迎为演示视频一键三连，也欢迎为 GitHub 项目点一个 Star！
 </p>
+
+## [v1.0.11.1 解锁后的小窗恢复](https://github.com/zzj1417355836/Z-OneStep4/releases/tag/v1.0.11.1)
+
+Android 14 及以上系统锁屏时，尝试保留正在显示的侧窗连接，减少解锁后等待画面恢复的时间。遇到黑屏时，可在设置中开启「记录日志」，复现后选择「导出日志」。
+
+本次发布沿用此前分发的测试包，KernelSU 中仍显示「测试版 1」。已安装同一包的用户无需重装。构建该编号请运行 `ONESTEP_TEST_REVISION=1 bash scripts/package-ksu-privapp.sh`。
 
 ## v1.0.9 桌面操作
 

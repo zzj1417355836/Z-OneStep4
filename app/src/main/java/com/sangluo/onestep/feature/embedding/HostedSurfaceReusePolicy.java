@@ -5,6 +5,10 @@ public final class HostedSurfaceReusePolicy {
     private HostedSurfaceReusePolicy() {
     }
 
+    public static boolean isLockTransition(boolean interactive, boolean keyguardLocked) {
+        return !interactive || keyguardLocked;
+    }
+
     public static boolean shouldKeepVisibleDuringValidation(
             boolean matchingLaunchRequest, boolean revealPending, boolean surfaceVisible) {
         return matchingLaunchRequest && !revealPending && surfaceVisible;

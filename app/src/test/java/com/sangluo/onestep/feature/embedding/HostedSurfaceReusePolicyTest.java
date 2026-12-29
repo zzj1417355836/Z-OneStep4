@@ -7,6 +7,18 @@ import org.junit.Test;
 
 public class HostedSurfaceReusePolicyTest {
     @Test
+    public void screenOffAndVisibleKeyguardAreBothLockTransitions() {
+        assertTrue(HostedSurfaceReusePolicy.isLockTransition(false, false));
+        assertTrue(HostedSurfaceReusePolicy.isLockTransition(false, true));
+        assertTrue(HostedSurfaceReusePolicy.isLockTransition(true, true));
+    }
+
+    @Test
+    public void normalAppSwitchDoesNotRetainSurface() {
+        assertFalse(HostedSurfaceReusePolicy.isLockTransition(true, false));
+    }
+
+    @Test
     public void relayoutReusesVisibleTaskOrPendingReveal() {
         assertTrue(HostedSurfaceReusePolicy.canResumeSurface(true, true, false, true));
         assertTrue(HostedSurfaceReusePolicy.canResumeSurface(true, true, true, false));

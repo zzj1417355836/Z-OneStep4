@@ -54,6 +54,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            val revision = providers.environmentVariable("ONESTEP_TEST_REVISION").orNull
+            if (!revision.isNullOrEmpty()) {
+                require(revision.matches(Regex("[1-9][0-9]*"))) { "Invalid test revision" }
+                versionNameSuffix = ".$revision"
+            }
+        }
         release {
             optimization {
                 enable = false

@@ -39,6 +39,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
@@ -424,7 +425,30 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         hostView = new FrameLayout(context);
         hostView.setClipChildren(true);
-        surfaceView = new SurfaceView(context);
+        surfaceView = new SurfaceView(context) {
+            private boolean retainedForLock;
+
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                        && visibility != View.VISIBLE && !retainedForLock
+                        && shouldRetainSideSurfaceForLock()) {
+                    // Keep the producer attached while the system hides this window.
+                    // The keyguard still owns visibility. Never capture app pixels.
+                    setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+                    retainedForLock = true;
+                    Log.i(TAG, "Retain side surface on lock: slot=" + slot);
+                }
+                super.onWindowVisibilityChanged(visibility);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                        && visibility == View.VISIBLE && retainedForLock) {
+                    retainedForLock = false;
+                    setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_VISIBILITY);
+                    Log.i(TAG, "Side surface on wake: slot=" + slot
+                            + ", detached=" + surfaceDetached);
+                }
+            }
+        };
         // Touch is injected into the hosted display directly.  The host SurfaceView must not
         // become the default-display IME target when the remote app focuses an editor.
         surfaceView.setFocusable(false);
@@ -1764,8 +1788,26 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         return unavailableReason;
     }
 
+    private boolean shouldRetainSideSurfaceForLock() {
+        if (bridgePrewarmOnly || callbacks.isActivityDestroyed() || embeddedSlotClosing[slot]
+                || callbacks.isMainPaneSlot(slot) || !callbacks.isWindowSlotEnabled(slot)
+                || windowApps[slot] == null || surfaceDetached || displayId <= DEFAULT_DISPLAY_ID
+                || hostedSurfaceRevealPending || hostedSurfaceAlpha <= 0f
+                || surfaceView == null || !surfaceView.getHolder().getSurface().isValid()) {
+            return false;
+        }
+        PowerManager power = owner.getSystemService(PowerManager.class);
+        KeyguardManager keyguard = owner.getSystemService(KeyguardManager.class);
+        return HostedSurfaceReusePolicy.isLockTransition(
+                power == null || power.isInteractive(),
+                keyguard != null && keyguard.isKeyguardLocked());
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        if (surfaceDetached) {
+            Log.i(TAG, "Recreated hosted surface: slot=" + slot + ", display=" + displayId);
+        }
         surfaceView.post(this::ensureWindowAnimationLeash);
     }
 
@@ -1830,6 +1872,9 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         surfaceChangeGeneration++;
         // SurfaceView may recreate its Surface during visibility and layout changes. Keep the
         // display/task and reattach in surfaceChanged instead of creating another SF output.
+        if (displayId > DEFAULT_DISPLAY_ID) {
+            Log.i(TAG, "Destroyed hosted surface: slot=" + slot + ", display=" + displayId);
+        }
         detachVirtualDisplaySurface();
         releaseStaleWindowAnimationLeash();
     }

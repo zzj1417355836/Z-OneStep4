@@ -31,6 +31,12 @@ if [[ -z "$APP_VERSION_NAME" || ! "$APP_VERSION_CODE" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
+# ONESTEP_TEST_REVISION=1 produces a local .1 build without bumping the release.
+if [[ -n "${ONESTEP_TEST_REVISION:-}" ]]; then
+    [[ "$ONESTEP_TEST_REVISION" =~ ^[1-9][0-9]*$ ]] || { echo "测试编号须为正整数" >&2; exit 1; }
+    APP_VERSION_NAME="$APP_VERSION_NAME.$ONESTEP_TEST_REVISION"
+fi
+
 SYSTEM_APP_DIR="OneStep4"
 APK_ENTRY="system/priv-app/$SYSTEM_APP_DIR/OneStep4.apk"
 
@@ -119,7 +125,8 @@ for abi in arm64-v8a armeabi-v7a; do
 done
 cp "$ROOT_DIR/packaging/root/privapp-permissions-com.sangluo.onestep.xml" \
     "$WORK_DIR/system/etc/permissions/privapp-permissions-onestep.xml"
-awk -v version="$APP_VERSION_NAME" -v version_code="$APP_VERSION_CODE" '
+awk -v version="$APP_VERSION_NAME" -v version_code="$APP_VERSION_CODE" -v revision="${ONESTEP_TEST_REVISION:-}" '
+    /^name=/ && revision != "" { print $0 " 测试版 " revision; next }
     /^version=/ { print "version=" version; next }
     /^versionCode=/ { print "versionCode=" version_code; next }
     { print }

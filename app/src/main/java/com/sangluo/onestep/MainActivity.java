@@ -73,6 +73,8 @@ import androidx.core.content.FileProvider;
 import com.sangluo.onestep.data.settings.OneStepSettings;
 import com.sangluo.onestep.data.settings.OneStepSettingsStore;
 import com.sangluo.onestep.data.settings.DesktopDockPolicy;
+import com.sangluo.onestep.data.settings.ShortcutDropPolicy;
+import com.sangluo.onestep.ui.gesture.ShortcutDrag;
 import com.sangluo.onestep.data.settings.TopAppListPolicy;
 import com.sangluo.onestep.data.apps.LauncherAppRepository;
 import com.sangluo.onestep.feature.embedding.EmbeddedAppHost;
@@ -3304,6 +3306,9 @@ public class MainActivity extends Activity {
 
         LinearLayout row = new LinearLayout(this);
         topAppStripRow = row;
+        ShortcutDrag.target(scrollView, row,
+                () -> !imageDragShareTargetsVisible && !isWindowAnimationRunning(),
+                this::dropOnTopStrip);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(getTopAppStripSidePaddingDp()), dp(getTopAppStripVerticalPaddingDp()),
@@ -3317,6 +3322,7 @@ public class MainActivity extends Activity {
             shortcut.setStatusIndicatorEnabled(true);
             shortcut.bind(app);
             shortcut.setOnClickListener(v -> addOrFocusApp(app));
+            ShortcutDrag.source(shortcut, app.instanceKey());
             int cellWidthDp = getTopAppStripCellWidthDp(iconSizeDp);
             LinearLayout.LayoutParams shortcutLp = new LinearLayout.LayoutParams(dp(cellWidthDp),
                     ViewGroup.LayoutParams.MATCH_PARENT);
@@ -3345,6 +3351,27 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.BOTTOM);
         stripRoot.addView(bottomLine, lineLp);
         return stripRoot;
+    }
+
+    private void dropOnTopStrip(String key, int target) {
+        List<String> visible = new ArrayList<>();
+        for (int i = 0; i < topAppStripRow.getChildCount(); i++) {
+            AppShortcutView icon = (AppShortcutView) topAppStripRow.getChildAt(i);
+            visible.add(icon.getInstanceKeyValue());
+        }
+        List<String> order = ShortcutDropPolicy.top(visible, key, target);
+        if (order.equals(visible)) return;
+        Set<String> selected = new LinkedHashSet<>(order);
+        // Keep unselected entries in the saved catalog so reconciliation won't re-enable them.
+        for (LauncherApp app : orderedTopAppCandidates) {
+            if (!selected.contains(app.instanceKey())) order.add(app.instanceKey());
+        }
+        int scrollX = topAppStripScrollView.getScrollX();
+        settingsStore.saveTopOrderFixed(true);
+        saveTopAppListConfiguration(order, selected);
+        HorizontalScrollView strip = topAppStripScrollView;
+        strip.post(() -> strip.scrollTo(scrollX, 0));
+        Toast.makeText(this, "顶部快捷栏已固定排序，可在设置中关闭", Toast.LENGTH_SHORT).show();
     }
 
     private List<LauncherApp> getPrioritizedTopAppStripApps() {
@@ -3972,6 +3999,7 @@ public class MainActivity extends Activity {
                         getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp());
                 shortcut.bind(app);
                 shortcut.setOnClickListener(v -> addOrFocusApp(app));
+                ShortcutDrag.source(shortcut, app.instanceKey());
                 cell.addView(shortcut, matchFrame());
                 shortcutViews.add(shortcut);
             }
@@ -4437,9 +4465,7 @@ public class MainActivity extends Activity {
                 return new ArrayList<>(desktopPageApps);
             }
             @Override public void saveDockOrder(List<String> keys) {
-                settingsStore.saveDockOrder(keys);
-                reconcileAppLists();
-                rebuildTopChromeContent();
+                saveDesktopDock(keys);
             }
             @Override public void saveTopAppList(
                     List<String> orderedKeys, Set<String> selectedKeys, boolean fixed) {
@@ -5222,8 +5248,37 @@ public class MainActivity extends Activity {
         renderWindows();
     }
 
+    private void saveDesktopDock(List<String> keys) {
+        settingsStore.saveDockOrder(keys);
+        reconcileAppLists();
+        updateSettingsPageViews();
+        rebuildTopChromeContent();
+    }
+
+    private boolean canDropOnDock(View row) {
+        if (desktopSearch != null || isWindowAnimationRunning()) return false;
+        for (ViewParent p = row.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof OneStepWindowView) {
+                for (int i = 0; i < windowViews.length; i++) {
+                    if (p == windowViews[i]) {
+                        return isMainPaneSlot(i) && isDesktopHomeSlot(i)
+                                && !windowViews[i].hasInternalOverlay();
+                    }
+                }
+                break;
+            }
+        }
+        return false;
+    }
+
     private LinearLayout createDockRow() {
         LinearLayout row = new LinearLayout(this);
+        ShortcutDrag.target(row, row, () -> canDropOnDock(row), (key, target) -> {
+            List<String> current = new ArrayList<>();
+            for (LauncherApp app : dockApps) current.add(app.instanceKey());
+            List<String> updated = ShortcutDropPolicy.dock(current, key, target, desktopGridColumns);
+            if (!updated.equals(current)) saveDesktopDock(updated);
+        });
         row.setGravity(Gravity.CENTER);
         for (int i = 0; i < desktopGridColumns; i++) {
             FrameLayout cell = new FrameLayout(this);
@@ -5234,6 +5289,7 @@ public class MainActivity extends Activity {
                         getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp());
                 shortcut.bind(app);
                 shortcut.setOnClickListener(v -> addOrFocusApp(app));
+                ShortcutDrag.source(shortcut, app.instanceKey());
                 cell.addView(shortcut, matchFrame());
                 shortcutViews.add(shortcut);
             }

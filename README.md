@@ -5,7 +5,7 @@
 <h1 align="center">Z-onestep4</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.8-4caf50" alt="当前版本 1.0.8">
+  <img src="https://img.shields.io/badge/Version-1.0.9-4caf50" alt="当前版本 1.0.9">
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84" alt="支持 Android 10 及以上版本">
   <img src="https://img.shields.io/badge/API-29--36-1976d2" alt="Android API 29 至 36">
   <img src="https://img.shields.io/badge/Root-Required-e53935" alt="需要 Root 或系统特权权限">
@@ -29,7 +29,9 @@
   如果 Z-onestep4 对你有帮助，欢迎为演示视频一键三连，也欢迎为 GitHub 项目点一个 Star！
 </p>
 
-## v1.0.8 桌面操作
+## v1.0.9 桌面操作
+
+- 长按桌面图标拖到顶部快捷栏可固定排序，拖到底栏图标上可替换该位置，原应用会回到桌面。栏内拖动可调整顺序。底栏已隐藏时可在设置中重新选择应用。
 
 - 在内置主桌面下滑搜索应用，支持中文、英文、拼音全拼和首字母。例如输入 `wx` 查找微信。
 - 在「设置 → 顶部快捷栏」勾选应用并长按拖动排序。开启「固定排序」后，切换窗口不会改变图标顺序。

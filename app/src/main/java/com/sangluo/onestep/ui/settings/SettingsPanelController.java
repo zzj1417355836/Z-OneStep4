@@ -1723,15 +1723,28 @@ public final class SettingsPanelController {
             fixed.setPadding(dp(18), 0, dp(18), 0);
             fixed.setTextColor(0xff222222);
             applyBlueSwitchTint(fixed);
-            content.addView(fixed, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+            LinearLayout controls = new LinearLayout(activity);
+            controls.addView(fixed, new LinearLayout.LayoutParams(0, dp(48), 1f));
+            for (boolean selectAll : new boolean[]{true, false}) {
+                TextView action = new TextView(activity);
+                action.setText(selectAll ? "全选" : "清空");
+                action.setGravity(Gravity.CENTER);
+                action.setTextColor(0xff1265ac);
+                action.setOnClickListener(v -> {
+                    adapter.selectedKeys.clear();
+                    if (selectAll) adapter.selectedKeys.addAll(adapter.orderedKeys());
+                    adapter.notifyDataSetChanged();
+                });
+                controls.addView(action, new LinearLayout.LayoutParams(dp(54), dp(48)));
+            }
+            content.addView(controls);
         }
         TextView hint = new TextView(activity);
         hint.setTextColor(0xff626262);
         setDpTextSize(hint, 13);
         hint.setPadding(dp(18), dp(6), dp(18), dp(8));
         hint.setText(dock
-                ? "最多选 " + callbacks.desktopColumns() + " 个，长按已选应用拖动排序。全部取消可隐藏底栏。"
+                ? "最多选 " + callbacks.desktopColumns() + " 个，点新应用可替换，长按已选项排序。全部取消可隐藏底栏。"
                 : "勾选显示，长按拖动排序。关闭固定排序时，当前窗口中的应用会排在前面。");
         content.addView(hint);
         content.addView(recyclerView, new LinearLayout.LayoutParams(
@@ -1839,7 +1852,21 @@ public final class SettingsPanelController {
                 if (positionNow == RecyclerView.NO_POSITION) return;
                 boolean removing = selectedKeys.contains(key);
                 if (!removing && dockLimit > 0 && selectedKeys.size() >= dockLimit) {
-                    Toast.makeText(activity, "底栏已满，请先取消一个应用", Toast.LENGTH_SHORT).show();
+                    String[] slots = new String[dockLimit];
+                    for (int i = 0; i < slots.length; i++) {
+                        LauncherApp old = apps.get(i);
+                        slots[i] = (i + 1) + "  " + old.label + (old.isCurrentUser() ? "" : "（分身）");
+                    }
+                    showRoundedDialog(new AlertDialog.Builder(activity)
+                            .setTitle("用“" + app.label + "”替换哪个底栏应用？")
+                            .setItems(slots, (dialog, which) -> {
+                                selectedKeys.remove(apps.get(which).instanceKey());
+                                selectedKeys.add(key);
+                                Collections.swap(apps, which, positionNow);
+                                notifyItemChanged(which);
+                                notifyItemChanged(positionNow);
+                            })
+                            .setNegativeButton("取消", null));
                     return;
                 }
                 if (removing) {

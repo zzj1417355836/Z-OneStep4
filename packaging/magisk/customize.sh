@@ -136,8 +136,8 @@ fi
 : >"$MODPATH/remove-data-app-update-pending"
 set_perm "$MODPATH/remove-data-app-update-pending" 0 0 0600
 
-ui_print "- OneStep4 APK 仅通过 /system/priv-app 系统无痕挂载"
+ui_print "- Z-onestep4 APK 仅通过 /system/priv-app 系统无痕挂载"
 ui_print "- 旧 /data/app 更新包将在系统版挂载完成后安全移除"
-ui_print "- 重启后将为当前 Android 用户恢复 OneStep4 状态"
+ui_print "- 重启后将为当前 Android 用户恢复 Z-onestep4 状态"
 
 rm -f "$MODPATH/customize.sh"

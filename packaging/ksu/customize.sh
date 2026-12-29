@@ -43,7 +43,7 @@ fi
 if [ "$ksu_version_code" -ge 30000 ] && [ ! -d /data/adb/metamodule ]; then
   ui_print "! KernelSU 3.x 不会自行挂载模块中的系统文件"
   ui_print "! 请安装并启用 meta-overlayfs（或兼容的元模块），然后重启"
-  abort "! 重启后请重新安装 OneStep4 KernelSU 模块"
+  abort "! 重启后请重新安装 Z-onestep4 KernelSU 模块"
 fi
 
 for replace_path in \
@@ -120,7 +120,7 @@ fi
 set_perm_recursive "$HOOK_CONFIG_DIR" 0 0 0700 0600
 
 if [ ! -f "$APK_PATH" ]; then
-  abort "! 模块中缺少 OneStep4 APK"
+  abort "! 模块中缺少 Z-onestep4 APK"
 fi
 if [ ! -f "$ZYGISK_PAYLOAD_DIR/arm64-v8a.so" ] \
     || [ ! -f "$ZYGISK_PAYLOAD_DIR/armeabi-v7a.so" ]; then
@@ -166,8 +166,8 @@ fi
 set_perm "$MODPATH/remove-data-app-update-pending" 0 0 0600
 
 ui_print "- KernelSU 版本：${KSU_VER:-未知}（版本代码：${KSU_VER_CODE:-未知}）"
-ui_print "- OneStep4 APK 仅通过 /system/priv-app 系统无痕挂载"
+ui_print "- Z-onestep4 APK 仅通过 /system/priv-app 系统无痕挂载"
 ui_print "- 旧 /data/app 更新包将在系统版挂载完成后安全移除"
-ui_print "- 重启后将为当前 Android 用户恢复 OneStep4 状态"
+ui_print "- 重启后将为当前 Android 用户恢复 Z-onestep4 状态"
 
 rm -f "$MODPATH/customize.sh"

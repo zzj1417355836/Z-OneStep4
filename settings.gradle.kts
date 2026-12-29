@@ -30,6 +30,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OneStep4.0"
+rootProject.name = "Z-onestep4"
 include(":app")
 include(":xposed-api-stubs")

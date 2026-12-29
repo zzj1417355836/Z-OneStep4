@@ -81,7 +81,7 @@ for zygisk_library in \
 done
 
 APK_SHA256="$(sha256_file "$APK_PATH")"
-OUT_ZIP="$OUT_DIR/OneStep4-$APP_VERSION_NAME-ksu-$(date +%Y%m%d-%H%M%S).zip"
+OUT_ZIP="$OUT_DIR/Z-onestep4-$APP_VERSION_NAME-ksu-$(date +%Y%m%d-%H%M%S).zip"
 
 mkdir -p "$WORK_DIR/system/priv-app/$SYSTEM_APP_DIR"
 mkdir -p "$WORK_DIR/system/etc/permissions"

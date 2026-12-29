@@ -148,7 +148,7 @@ public final class MediaPlaybackPanel implements AutoCloseable {
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         mediaArtistView = new TextView(activity);
-        mediaArtistView.setText("One Step");
+        mediaArtistView.setText(R.string.app_name);
         mediaArtistView.setSingleLine(true);
         mediaArtistView.setEllipsize(TextUtils.TruncateAt.END);
         mediaArtistView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -476,7 +476,7 @@ public final class MediaPlaybackPanel implements AutoCloseable {
             return;
         }
         mediaTitleView.setText(text);
-        mediaArtistView.setText("One Step");
+        mediaArtistView.setText(R.string.app_name);
         mediaArtworkView.setImageResource(R.drawable.music_artwork_default);
         mediaPlayPauseView.setText("▶");
         updateMediaSourceAppIcon(null);

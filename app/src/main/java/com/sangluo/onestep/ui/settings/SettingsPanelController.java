@@ -109,7 +109,12 @@ public final class SettingsPanelController {
         int sideWindowCount();
         List<LauncherApp> topAppCandidates();
         Set<String> selectedTopAppInstanceKeys();
-        void saveTopAppList(List<String> orderedKeys, Set<String> selectedKeys);
+        boolean topOrderFixed();
+        int desktopColumns();
+        List<LauncherApp> dockApps();
+        List<LauncherApp> desktopPageApps();
+        void saveDockOrder(List<String> keys);
+        void saveTopAppList(List<String> orderedKeys, Set<String> selectedKeys, boolean fixed);
         List<LauncherApp> builtInDesktopApps();
         String builtInDesktopComponentKey();
         boolean oneStepDesktopSelected();
@@ -176,6 +181,7 @@ public final class SettingsPanelController {
     private TextView topAppStripSpacingValueView;
     private TextView topAppStripVerticalPaddingValueView;
     private TextView topAppListValueView;
+    private TextView dockValueView;
     private TextView topComponentsVisibleValueView;
     private TextView statusBarSpacingValueView;
     private TextView verticalWindowLayoutValueView;
@@ -316,7 +322,7 @@ public final class SettingsPanelController {
                 Gravity.START | Gravity.CENTER_VERTICAL));
 
         TextView title = new TextView(activity);
-        title.setText("一步设置");
+        title.setText("Z-onestep4 设置");
         title.setGravity(Gravity.CENTER);
         title.setTextColor(0xff222222);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -395,13 +401,18 @@ public final class SettingsPanelController {
         list.addView(primaryHomeEnhancementItem, primaryHomeEnhancementLp);
 
         LinearLayout topAppListItem = createSettingsItem(
-                "应用列表显示", getTopAppListLabel());
+                "顶部快捷栏", getTopAppListLabel());
         topAppListValueView = (TextView) topAppListItem.getTag();
-        topAppListItem.setOnClickListener(v -> showTopAppListDialog());
+        topAppListItem.setOnClickListener(v -> showAppListDialog(false));
         LinearLayout.LayoutParams topAppListLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(68));
         topAppListLp.topMargin = dp(12);
         list.addView(topAppListItem, topAppListLp);
+
+        LinearLayout dockItem = createSettingsItem("桌面底栏", getDockLabel());
+        dockValueView = (TextView) dockItem.getTag();
+        dockItem.setOnClickListener(v -> showAppListDialog(true));
+        list.addView(dockItem, new LinearLayout.LayoutParams(topAppListLp));
 
         LinearLayout sideWindowCountItem = createSettingsItem("小窗口数量",
                 getSideWindowCountLabel());
@@ -864,7 +875,7 @@ public final class SettingsPanelController {
             }
         } catch (PackageManager.NameNotFoundException ignored) {
         }
-        return "OneStep4 · V" + versionName;
+        return "Z-onestep4 · V" + versionName;
     }
 
     private void openExternalLink(String url) {
@@ -1195,6 +1206,9 @@ public final class SettingsPanelController {
             cornerTriggerSensitivityValueView.setText(
                     formatPercentValue(cornerTriggerSensitivityPct));
         }
+        if (dockValueView != null) {
+            dockValueView.setText(getDockLabel());
+        }
         if (topAppListValueView != null) {
             topAppListValueView.setText(getTopAppListLabel());
         }
@@ -1309,7 +1323,7 @@ public final class SettingsPanelController {
         showRoundedDialog(new AlertDialog.Builder(activity)
                 .setTitle("在 KernelSU 中授权")
                 .setMessage("KernelSU 不支持弹窗授权。请打开 KernelSU 后进入“超级用户”，"
-                        + "搜索“One Step”并打开“超级用户”开关。授权后返回 OneStep，"
+                        + "搜索“Z-onestep4”并打开“超级用户”开关。授权后返回 Z-onestep4，"
                         + "应用会自动恢复 ROOT 功能。若仍失败，请确认 KernelSU 设置中的"
                         + "“传统 SU 命令支持”已启用。")
                 .setNegativeButton("取消", null)
@@ -1499,16 +1513,22 @@ public final class SettingsPanelController {
         return sideWindowCount + "个";
     }
 
+    private String getDockLabel() {
+        int count = callbacks.dockApps().size();
+        return count == 0 ? "已隐藏" : count + "/" + callbacks.desktopColumns();
+    }
+
     private String getTopAppListLabel() {
         if (topAppCandidates.isEmpty()) {
             return "无应用";
         }
-        return selectedTopAppInstanceKeys.size() + "/" + topAppCandidates.size();
+        return (callbacks.topOrderFixed() ? "固定 " : "动态 ")
+                + selectedTopAppInstanceKeys.size() + "/" + topAppCandidates.size();
     }
 
     private String getBuiltInDesktopLabel() {
         if (oneStepDesktopSelected) {
-            return "OneStep桌面";
+            return "Z-onestep4 桌面";
         }
         for (LauncherApp app : builtInDesktopApps) {
             if (TextUtils.equals(app.componentKey(), builtInDesktopComponentKey)) {
@@ -1550,7 +1570,7 @@ public final class SettingsPanelController {
                 }
                 LauncherApp app = option.app;
                 row.setText(app == null
-                        ? "OneStep桌面"
+                        ? "Z-onestep4 桌面"
                         : TextUtils.concat(app.label, "\n", app.packageName));
                 row.setTextColor(0xff222222);
                 row.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -1584,7 +1604,7 @@ public final class SettingsPanelController {
                                         currentCheckedItem, true);
                             }
                             Toast.makeText(activity,
-                                    "请先将系统默认桌面设置为 OneStep",
+                                    "请先将系统默认桌面设置为 Z-onestep4",
                                     Toast.LENGTH_SHORT).show();
                             return;
                         }
@@ -1615,17 +1635,28 @@ public final class SettingsPanelController {
 
         @Override
         public String toString() {
-            return app == null ? "OneStep桌面" : app.label;
+            return app == null ? "Z-onestep4 桌面" : app.label;
         }
     }
 
-    private void showTopAppListDialog() {
-        if (topAppCandidates.isEmpty()) {
+    private void showAppListDialog(boolean dock) {
+        syncState();
+        List<LauncherApp> candidates = topAppCandidates;
+        Set<String> selected = selectedTopAppInstanceKeys;
+        if (dock) {
+            candidates = callbacks.dockApps();
+            selected = new LinkedHashSet<>();
+            for (LauncherApp app : candidates) {
+                selected.add(app.instanceKey());
+            }
+            candidates.addAll(callbacks.desktopPageApps());
+        }
+        if (candidates.isEmpty()) {
             Toast.makeText(activity, "未找到可显示的系统桌面应用", Toast.LENGTH_SHORT).show();
             return;
         }
-        TopAppListAdapter adapter = new TopAppListAdapter(
-                topAppCandidates, selectedTopAppInstanceKeys);
+        AppListAdapter adapter = new AppListAdapter(
+                candidates, selected, dock ? callbacks.desktopColumns() : 0);
         RecyclerView recyclerView = new RecyclerView(activity);
         recyclerView.setLayoutManager(new LinearLayoutManager(activity));
         recyclerView.setAdapter(adapter);
@@ -1683,12 +1714,39 @@ public final class SettingsPanelController {
         });
         touchHelper.attachToRecyclerView(recyclerView);
 
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        Switch fixed = new Switch(activity);
+        if (!dock) {
+            fixed.setText("固定排序");
+            fixed.setChecked(callbacks.topOrderFixed());
+            fixed.setPadding(dp(18), 0, dp(18), 0);
+            fixed.setTextColor(0xff222222);
+            applyBlueSwitchTint(fixed);
+            content.addView(fixed, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        }
+        TextView hint = new TextView(activity);
+        hint.setTextColor(0xff626262);
+        setDpTextSize(hint, 13);
+        hint.setPadding(dp(18), dp(6), dp(18), dp(8));
+        hint.setText(dock
+                ? "最多选 " + callbacks.desktopColumns() + " 个，长按已选应用拖动排序。全部取消可隐藏底栏。"
+                : "勾选显示，长按拖动排序。关闭固定排序时，当前窗口中的应用会排在前面。");
+        content.addView(hint);
+        content.addView(recyclerView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         AlertDialog dialog = showRoundedDialog(new AlertDialog.Builder(activity)
-                .setTitle("应用列表显示")
-                .setView(recyclerView)
+                .setTitle(dock ? "桌面底栏" : "顶部快捷栏")
+                .setView(content)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialogInterface, which) -> {
-                    callbacks.saveTopAppList(adapter.orderedKeys(), adapter.selectedKeys());
+                    if (dock) {
+                        callbacks.saveDockOrder(new ArrayList<>(adapter.selectedKeys()));
+                    } else {
+                        callbacks.saveTopAppList(adapter.orderedKeys(),
+                                adapter.selectedKeys(), fixed.isChecked());
+                    }
                     syncState();
                     refresh();
                 }));
@@ -1699,12 +1757,15 @@ public final class SettingsPanelController {
         }
     }
 
-    private final class TopAppListAdapter
-            extends RecyclerView.Adapter<TopAppListAdapter.ViewHolder> {
+    private final class AppListAdapter
+            extends RecyclerView.Adapter<AppListAdapter.ViewHolder> {
         private final List<LauncherApp> apps;
         private final Set<String> selectedKeys;
 
-        TopAppListAdapter(List<LauncherApp> source, Set<String> selected) {
+        private final int dockLimit;
+
+        AppListAdapter(List<LauncherApp> source, Set<String> selected, int dockLimit) {
+            this.dockLimit = dockLimit;
             apps = new ArrayList<>(source);
             selectedKeys = selected == null
                     ? new LinkedHashSet<>() : new LinkedHashSet<>(selected);
@@ -1768,18 +1829,32 @@ public final class SettingsPanelController {
             LauncherApp app = apps.get(position);
             holder.icon.setImageDrawable(copyDrawable(app.icon));
             holder.title.setText(app.label);
-            holder.packageName.setText(app.packageName);
+            holder.packageName.setText(app.isCurrentUser() ? app.packageName : "分身 · " + app.packageName);
             holder.checkBox.setChecked(selectedKeys.contains(app.instanceKey()));
             holder.itemView.setContentDescription(app.label + "，"
                     + (selectedKeys.contains(app.instanceKey()) ? "已勾选" : "未勾选"));
             holder.itemView.setOnClickListener(v -> {
                 String key = app.instanceKey();
-                if (!selectedKeys.add(key)) {
-                    selectedKeys.remove(key);
+                int positionNow = holder.getBindingAdapterPosition();
+                if (positionNow == RecyclerView.NO_POSITION) return;
+                boolean removing = selectedKeys.contains(key);
+                if (!removing && dockLimit > 0 && selectedKeys.size() >= dockLimit) {
+                    Toast.makeText(activity, "底栏已满，请先取消一个应用", Toast.LENGTH_SHORT).show();
+                    return;
                 }
-                int adapterPosition = holder.getBindingAdapterPosition();
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    notifyItemChanged(adapterPosition);
+                if (removing) {
+                    selectedKeys.remove(key);
+                } else {
+                    selectedKeys.add(key);
+                }
+                if (dockLimit > 0) {
+                    // Keep checked entries together so reordering never requires a long scroll.
+                    int target = selectedKeys.size() - (removing ? 0 : 1);
+                    apps.add(target, apps.remove(positionNow));
+                    if (positionNow != target) notifyItemMoved(positionNow, target);
+                    notifyItemChanged(target);
+                } else {
+                    notifyItemChanged(positionNow);
                 }
             });
         }
@@ -1793,6 +1868,10 @@ public final class SettingsPanelController {
             if (fromPosition < 0 || toPosition < 0
                     || fromPosition >= apps.size() || toPosition >= apps.size()
                     || fromPosition == toPosition) {
+                return false;
+            }
+            if (dockLimit > 0 && (fromPosition >= selectedKeys.size()
+                    || toPosition >= selectedKeys.size())) {
                 return false;
             }
             LauncherApp moved = apps.remove(fromPosition);
@@ -1981,7 +2060,7 @@ public final class SettingsPanelController {
                         }
                         adapter.notifyDataSetChanged();
                         Toast.makeText(activity,
-                                "请先将内置桌面设置为OneStep桌面",
+                                "请先将内置桌面设置为 Z-onestep4 桌面",
                                 Toast.LENGTH_SHORT).show();
                         return;
                     }

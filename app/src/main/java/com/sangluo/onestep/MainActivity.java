@@ -72,6 +72,7 @@ import androidx.core.content.FileProvider;
 
 import com.sangluo.onestep.data.settings.OneStepSettings;
 import com.sangluo.onestep.data.settings.OneStepSettingsStore;
+import com.sangluo.onestep.data.settings.DesktopDockPolicy;
 import com.sangluo.onestep.data.settings.TopAppListPolicy;
 import com.sangluo.onestep.data.apps.LauncherAppRepository;
 import com.sangluo.onestep.feature.embedding.EmbeddedAppHost;
@@ -271,6 +272,9 @@ public class MainActivity extends Activity {
     private AppSearchIndex<LauncherApp> searchIndex;
     private List<LauncherApp> launcherApps = Collections.emptyList();
     private List<LauncherApp> orderedTopAppCandidates = Collections.emptyList();
+    private boolean topOrderFixed;
+    private List<LauncherApp> desktopPageApps = Collections.emptyList();
+    private List<LauncherApp> dockApps = Collections.emptyList();
     private List<LauncherApp> topAppStripApps = Collections.emptyList();
     private Set<String> selectedTopAppInstanceKeys = Collections.emptySet();
     private List<LauncherApp> builtInDesktopApps = Collections.emptyList();
@@ -783,7 +787,7 @@ public class MainActivity extends Activity {
         launcherApps = LauncherAppRepository.getCachedLauncherApps();
         updateSearchIndex();
         recordLauncherIconConfiguration();
-        reconcileTopAppListConfiguration();
+        reconcileAppLists();
         loadBuiltInDesktopAppsForStartup();
         reconcileDirectBootPrewarmDesktop();
         setContentView(createDesktop());
@@ -1164,7 +1168,7 @@ public class MainActivity extends Activity {
 
         launcherApps = refreshedApps;
         updateSearchIndex();
-        reconcileTopAppListConfiguration();
+        reconcileAppLists();
         Map<String, LauncherApp> refreshedByInstance = new HashMap<>();
         Map<String, LauncherApp> refreshedByPackage = new HashMap<>();
         for (LauncherApp app : refreshedApps) {
@@ -3135,7 +3139,7 @@ public class MainActivity extends Activity {
         topNavExpandRightControl.setOnClickListener(v -> exitOneStepMode());
 
         TextView title = new TextView(this);
-        title.setText("One Step");
+        title.setText(R.string.app_name);
         title.setGravity(Gravity.CENTER);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -3344,7 +3348,8 @@ public class MainActivity extends Activity {
     }
 
     private List<LauncherApp> getPrioritizedTopAppStripApps() {
-        Set<String> visibleKeys = getVisibleWindowAppInstanceKeys();
+        Set<String> visibleKeys = topOrderFixed
+                ? Collections.emptySet() : getVisibleWindowAppInstanceKeys();
         List<String> configuredOrder = new ArrayList<>(topAppStripApps.size());
         Map<String, LauncherApp> appsByKey = new HashMap<>();
         for (LauncherApp app : topAppStripApps) {
@@ -3379,7 +3384,8 @@ public class MainActivity extends Activity {
         if (row == null) {
             return;
         }
-        Set<String> visibleKeys = getVisibleWindowAppInstanceKeys();
+        Set<String> visibleKeys = topOrderFixed
+                ? Collections.emptySet() : getVisibleWindowAppInstanceKeys();
         List<String> configuredOrder = new ArrayList<>(topAppStripApps.size());
         for (LauncherApp app : topAppStripApps) {
             configuredOrder.add(app.instanceKey());
@@ -3872,6 +3878,9 @@ public class MainActivity extends Activity {
         home.addView(createPagedDesktopAppGrid(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        if (dockApps.isEmpty()) {
+            return page;
+        }
         View dockLine = new View(this);
         dockLine.setBackgroundColor(0x1a315c3e);
         home.addView(dockLine, new LinearLayout.LayoutParams(
@@ -3880,11 +3889,7 @@ public class MainActivity extends Activity {
         FrameLayout dock = new FrameLayout(this);
         dock.setPadding(0, dp(4), 0, dp(26));
         dock.setBackgroundColor(0x1275aa72);
-        int dockCount = getDockAppCount();
-        int dockStart = Math.max(0, launcherApps.size() - dockCount);
-        dock.addView(createAppRows(dockStart, dockCount, desktopGridColumns,
-                94, getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp(), true),
-                matchFrame());
+        dock.addView(createDockRow(), matchFrame());
         home.addView(dock, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(128)));
         return page;
@@ -3908,7 +3913,7 @@ public class MainActivity extends Activity {
         pager.addView(pages, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        int appCount = Math.max(0, launcherApps.size() - getDockAppCount());
+        int appCount = desktopPageApps.size();
         int pageSize = desktopGridRows * desktopGridColumns;
         int pageCount = Math.max(1, (appCount + pageSize - 1) / pageSize);
         for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
@@ -3923,10 +3928,6 @@ public class MainActivity extends Activity {
                 updatePagedGridPageWidths(pager, pages));
         pager.post(() -> updatePagedGridPageWidths(pager, pages));
         return panel;
-    }
-
-    private int getDockAppCount() {
-        return Math.min(desktopGridColumns, Math.max(0, launcherApps.size()));
     }
 
     private void updatePagedGridPageWidths(HorizontalScrollView pager, LinearLayout pages) {
@@ -3962,11 +3963,11 @@ public class MainActivity extends Activity {
                 row.addView(cell, new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-                if (localIndex >= count || appIndex >= launcherApps.size()) {
+                if (localIndex >= count || appIndex >= desktopPageApps.size()) {
                     continue;
                 }
 
-                LauncherApp app = launcherApps.get(appIndex);
+                LauncherApp app = desktopPageApps.get(appIndex);
                 AppShortcutView shortcut = new AppShortcutView(this, true,
                         getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp());
                 shortcut.bind(app);
@@ -4016,7 +4017,8 @@ public class MainActivity extends Activity {
         logRecordingEnabled = settings.logRecordingEnabled;
     }
 
-    private void reconcileTopAppListConfiguration() {
+    private void reconcileAppLists() {
+        topOrderFixed = settingsStore.topOrderFixed();
         OneStepSettingsStore.TopAppListConfig config = settingsStore.loadTopAppListConfig();
         List<String> availableKeys = new ArrayList<>(launcherApps.size());
         Map<String, LauncherApp> appsByKey = new HashMap<>();
@@ -4025,6 +4027,15 @@ public class MainActivity extends Activity {
             availableKeys.add(key);
             appsByKey.put(key, app);
         }
+        List<String> dockKeys = DesktopDockPolicy.resolve(
+                availableKeys, settingsStore.loadDockOrder(), desktopGridColumns);
+        dockApps = new ArrayList<>();
+        for (String key : dockKeys) {
+            dockApps.add(appsByKey.get(key));
+        }
+        desktopPageApps = new ArrayList<>(launcherApps);
+        desktopPageApps.removeAll(dockApps);
+
         TopAppListPolicy.State state = TopAppListPolicy.reconcile(
                 availableKeys, config.configured, config.orderedKeys, config.selectedKeys);
         List<LauncherApp> orderedCandidates = new ArrayList<>(state.orderedKeys.size());
@@ -4047,7 +4058,7 @@ public class MainActivity extends Activity {
     private void saveTopAppListConfiguration(
             List<String> orderedKeys, Set<String> selectedKeys) {
         settingsStore.saveTopAppListConfig(orderedKeys, selectedKeys);
-        reconcileTopAppListConfiguration();
+        reconcileAppLists();
         updateSettingsPageViews();
         rebuildTopChromeContent();
     }
@@ -4256,7 +4267,7 @@ public class MainActivity extends Activity {
         oneStepDesktopSelected = true;
         settingsStore.saveOneStepDesktop();
         updateSettingsPageViews();
-        Toast.makeText(this, "已将“OneStep桌面”设为内置桌面",
+        Toast.makeText(this, "已将“Z-onestep4 桌面”设为内置桌面",
                 Toast.LENGTH_SHORT).show();
         stopPreviousBuiltInDesktop(previousDesktop, () -> {
             if (activityDestroyed) {
@@ -4419,8 +4430,20 @@ public class MainActivity extends Activity {
             @Override public Set<String> selectedTopAppInstanceKeys() {
                 return new LinkedHashSet<>(selectedTopAppInstanceKeys);
             }
+            @Override public boolean topOrderFixed() { return topOrderFixed; }
+            @Override public int desktopColumns() { return desktopGridColumns; }
+            @Override public List<LauncherApp> dockApps() { return new ArrayList<>(dockApps); }
+            @Override public List<LauncherApp> desktopPageApps() {
+                return new ArrayList<>(desktopPageApps);
+            }
+            @Override public void saveDockOrder(List<String> keys) {
+                settingsStore.saveDockOrder(keys);
+                reconcileAppLists();
+                rebuildTopChromeContent();
+            }
             @Override public void saveTopAppList(
-                    List<String> orderedKeys, Set<String> selectedKeys) {
+                    List<String> orderedKeys, Set<String> selectedKeys, boolean fixed) {
+                settingsStore.saveTopOrderFixed(fixed);
                 MainActivity.this.saveTopAppListConfiguration(orderedKeys, selectedKeys);
             }
             @Override public List<LauncherApp> builtInDesktopApps() {
@@ -4958,6 +4981,7 @@ public class MainActivity extends Activity {
         desktopGridRows = rows;
         desktopGridColumns = columns;
         settingsStore.saveGridLayout(rows, columns);
+        reconcileAppLists();
         updateSettingsPageViews();
         rebuildDesktopHomeViews();
     }
@@ -5198,38 +5222,23 @@ public class MainActivity extends Activity {
         renderWindows();
     }
 
-    private LinearLayout createAppRows(int startIndex, int count, int columns, int cellHeightDp,
-                                      int iconSizeDp, float textSizeDp, boolean showLabel) {
-        LinearLayout rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-
-        int available = Math.min(count, Math.max(0, launcherApps.size() - startIndex));
-        int rowCount = Math.max(1, (available + columns - 1) / columns);
-        for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER);
-            rows.addView(row, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(cellHeightDp)));
-
-            for (int column = 0; column < columns; column++) {
-                int appIndex = startIndex + rowIndex * columns + column;
-                FrameLayout cell = new FrameLayout(this);
-                row.addView(cell, new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-
-                if (appIndex >= launcherApps.size() || appIndex >= startIndex + count) {
-                    continue;
-                }
-
-                LauncherApp app = launcherApps.get(appIndex);
-                AppShortcutView shortcut = new AppShortcutView(this, showLabel, iconSizeDp, textSizeDp);
+    private LinearLayout createDockRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        for (int i = 0; i < desktopGridColumns; i++) {
+            FrameLayout cell = new FrameLayout(this);
+            row.addView(cell, new LinearLayout.LayoutParams(0, dp(94), 1f));
+            if (i < dockApps.size()) {
+                LauncherApp app = dockApps.get(i);
+                AppShortcutView shortcut = new AppShortcutView(this, true,
+                        getDesktopGridIconSizeDp(), getDesktopGridTextSizeDp());
                 shortcut.bind(app);
                 shortcut.setOnClickListener(v -> addOrFocusApp(app));
                 cell.addView(shortcut, matchFrame());
                 shortcutViews.add(shortcut);
             }
         }
-        return rows;
+        return row;
     }
 
     private void createEmbeddedHosts() {

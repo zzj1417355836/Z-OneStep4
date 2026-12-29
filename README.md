@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="assets/readme/icon.png" width="168" alt="OneStep4.0 应用图标">
+  <img src="assets/readme/icon.png" width="168" alt="Z-onestep4 应用图标">
 </p>
 
-<h1 align="center">OneStep4.0</h1>
+<h1 align="center">Z-onestep4</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.5-4caf50" alt="当前版本 1.0.5">
-  <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84" alt="支持 Android 7.0 及以上版本">
-  <img src="https://img.shields.io/badge/API-24--36-1976d2" alt="Android API 24 至 36">
+  <img src="https://img.shields.io/badge/Version-1.0.8-4caf50" alt="当前版本 1.0.8">
+  <img src="https://img.shields.io/badge/Android-10%2B-3ddc84" alt="支持 Android 10 及以上版本">
+  <img src="https://img.shields.io/badge/API-29--36-1976d2" alt="Android API 29 至 36">
   <img src="https://img.shields.io/badge/Root-Required-e53935" alt="需要 Root 或系统特权权限">
-  <img src="https://img.shields.io/badge/License-Apache--2.0-1565c0" alt="Apache License 2.0">
+  <img src="https://img.shields.io/badge/License-AGPL--3.0-1565c0" alt="AGPL-3.0">
 </p>
 
 <p align="center">
@@ -22,16 +22,23 @@
 <p align="center">
   <a href="https://www.bilibili.com/video/BV17b3Y6QE4D"><strong>观看 Bilibili 演示视频</strong></a>
   ·
-  <a href="https://github.com/SangLuoCN/OneStep4"><strong>GitHub 项目：SangLuoCN/OneStep4</strong></a>
+  <a href="https://github.com/SangLuoCN/OneStep4"><strong>上游项目：SangLuoCN/OneStep4</strong></a>
 </p>
 
 <p align="center">
-  如果 OneStep4.0 对你有帮助，欢迎为演示视频一键三连，也欢迎为 GitHub 项目点一个 Star！
+  如果 Z-onestep4 对你有帮助，欢迎为演示视频一键三连，也欢迎为 GitHub 项目点一个 Star！
 </p>
+
+## v1.0.8 桌面操作
+
+- 在内置主桌面下滑搜索应用，支持中文、英文、拼音全拼和首字母。例如输入 `wx` 查找微信。
+- 在「设置 → 顶部快捷栏」勾选应用并长按拖动排序。开启「固定排序」后，切换窗口不会改变图标顺序。
+- 在「设置 → 桌面底栏」选择常驻应用，长按已选项排序。数量上限跟随桌面列数，取消全部选择可隐藏底栏。底栏应用依然可通过搜索找到。
+- 从本仓库 [Releases](../../releases) 下载文件名包含 `ksu` 的 ZIP。截图来自上游版本，界面以实际构建为准。
 
 ## 项目简介
 
-OneStep4.0 是面向 Android Root 与系统特权环境的多应用桌面容器，旨在延续 One Step 的多窗口交互方式。应用自身作为系统 Home 运行，在同一工作区中提供一个主窗口、多个侧边小窗口、顶部应用栏、媒体与导航组件，并允许用户在这些容器之间快速打开和切换真实应用。
+Z-onestep4 是面向 Android Root 与系统特权环境的多应用桌面容器，旨在延续 One Step 的多窗口交互方式。应用自身作为系统 Home 运行，在同一工作区中提供一个主窗口、多个侧边小窗口、顶部应用栏、媒体与导航组件，并允许用户在这些容器之间快速打开和切换真实应用。
 
 项目不依赖 Android 自由窗口模式。具备系统任务嵌入能力时会优先使用系统宿主；在通用 Root 环境中，则通过可信 `VirtualDisplay + SurfaceView` 承载应用画面，并将触摸、输入法和焦点准确交给对应的虚拟显示。
 
@@ -43,7 +50,7 @@ OneStep4.0 是面向 Android Root 与系统特权环境的多应用桌面容器�
 
 1. 刷入最新 Magisk 模块。
 2. 重启设备。
-3. 进入 OneStep4.0，并授权 Root 权限；如果没有弹出权限申请，请在 Magisk 中手动授权。
+3. 进入 Z-onestep4，并授权 Root 权限；如果没有弹出权限申请，请在 Magisk 中手动授权。
 4. 授权完成后即可正常使用。
 
 ### KSU
@@ -51,7 +58,7 @@ OneStep4.0 是面向 Android Root 与系统特权环境的多应用桌面容器�
 1. 刷入元模块。
 2. 刷入最新 KSU 模块。
 3. 重启设备。
-4. 打开 OneStep4.0 前，请先在 KSU 中手动授予 Root 权限。如果未授权就打开应用，可能出现黑屏；此时请手动授权，清除应用后台后重新打开。
+4. 打开 Z-onestep4 前，请先在 KSU 中手动授予 Root 权限。如果未授权就打开应用，可能出现黑屏；此时请手动授权，清除应用后台后重新打开。
 5. 授权完成后即可正常使用。
 
 ## 实测可用系统及对应方案
@@ -80,7 +87,7 @@ OneStep4.0 是面向 Android Root 与系统特权环境的多应用桌面容器�
 ## 协议说明
 - **注意**：锤子相关源代码部分仍为Apache 2.0开源协议，当前项目基于锤子相关源代码作出的新修改及整体组合为AGPL-3.0协议。
 
-## 内测反馈群
+## 上游项目内测反馈群
 
 欢迎加入 OneStep4.0 内测反馈群，交流使用体验、反馈问题并参与功能测试。
 

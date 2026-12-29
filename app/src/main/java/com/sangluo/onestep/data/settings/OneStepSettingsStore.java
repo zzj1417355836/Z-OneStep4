@@ -30,6 +30,8 @@ public final class OneStepSettingsStore {
             "top_app_strip_spacing_scale";
     private static final String PREF_TOP_APP_STRIP_VERTICAL_PADDING_SCALE =
             "top_app_strip_vertical_padding_scale";
+    private static final String PREF_DOCK_ORDER = "desktop_dock_order";
+    private static final String PREF_TOP_FIXED = "top_app_fixed_order";
     private static final String PREF_TOP_APP_LIST_CONFIG = "top_app_list_config";
     private static final String PREF_TOP_COMPONENTS_VISIBLE = "top_components_visible";
     private static final String PREF_STATUS_BAR_SPACING_ENABLED =
@@ -141,6 +143,28 @@ public final class OneStepSettingsStore {
 
     public void saveTopAppStripVerticalPaddingScale(int scalePct) {
         preferences.edit().putInt(PREF_TOP_APP_STRIP_VERTICAL_PADDING_SCALE, scalePct).apply();
+    }
+
+    public List<String> loadDockOrder() {
+        String order = preferences.getString(PREF_DOCK_ORDER, null);
+        if (order == null) return null;
+        try {
+            return readStringArray(new JSONArray(order));
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    public void saveDockOrder(List<String> order) {
+        preferences.edit().putString(PREF_DOCK_ORDER, new JSONArray(order).toString()).apply();
+    }
+
+    public boolean topOrderFixed() {
+        return preferences.getBoolean(PREF_TOP_FIXED, false);
+    }
+
+    public void saveTopOrderFixed(boolean fixed) {
+        preferences.edit().putBoolean(PREF_TOP_FIXED, fixed).apply();
     }
 
     public TopAppListConfig loadTopAppListConfig() {

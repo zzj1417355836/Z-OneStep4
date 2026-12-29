@@ -24,6 +24,7 @@ public final class BlurredBackgroundView extends View {
             | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final int[] backgroundLocation = new int[2];
     private final int[] targetLocation = new int[2];
+    private final Rect backgroundDestination = new Rect();
     private final RectF sharedBackgroundDestination = new RectF();
     private final Executor buildExecutor;
     private final Supplier<Drawable> backgroundSupplier;
@@ -50,7 +51,10 @@ public final class BlurredBackgroundView extends View {
     }
 
     public void refreshBackground() {
-        clearCache();
+        // Keep drawing the last good image while its replacement is being built.
+        backgroundBuildGeneration++;
+        backgroundBuildPending = false;
+        cachedWidth = cachedHeight = 0;
         dependentInvalidator.run();
         invalidate();
     }
@@ -82,8 +86,8 @@ public final class BlurredBackgroundView extends View {
         super.onDraw(canvas);
         ensureBackgroundCache();
         if (blurredBitmap != null && !blurredBitmap.isRecycled()) {
-            canvas.drawBitmap(blurredBitmap, null,
-                    new Rect(0, 0, getWidth(), getHeight()), paint);
+            backgroundDestination.set(0, 0, getWidth(), getHeight());
+            canvas.drawBitmap(blurredBitmap, null, backgroundDestination, paint);
         }
     }
 
@@ -93,14 +97,12 @@ public final class BlurredBackgroundView extends View {
         if (width <= 0 || height <= 0) {
             return;
         }
-        if (blurredBitmap != null && !blurredBitmap.isRecycled()
-                && cachedWidth == width && cachedHeight == height) {
+        if (cachedWidth == width && cachedHeight == height) {
             return;
         }
         if (backgroundBuildPending) {
             return;
         }
-        recycleBlurredBitmap();
         int generation = ++backgroundBuildGeneration;
         int radius = Math.max(2, dp(18) / BLUR_DOWNSAMPLE);
         backgroundBuildPending = true;
@@ -126,24 +128,27 @@ public final class BlurredBackgroundView extends View {
     }
 
     private void applyBackgroundCache(int generation, int width, int height, Bitmap result) {
+        if (generation != backgroundBuildGeneration || destroyed.getAsBoolean()
+                || width != getWidth() || height != getHeight()) {
+            if (result != null) {
+                result.recycle();
+            }
+            return;
+        }
         if (shouldDeferApply.getAsBoolean()) {
             postDelayed(() -> applyBackgroundCache(generation, width, height, result), 64L);
             return;
         }
-        if (generation != backgroundBuildGeneration || destroyed.getAsBoolean()
-                || width != getWidth() || height != getHeight()) {
-            recycleBitmap(result);
-            return;
-        }
         backgroundBuildPending = false;
-        recycleBlurredBitmap();
-        blurredBitmap = result;
+        // A failed build must not start a new decode on every draw.
+        cachedWidth = width;
+        cachedHeight = height;
         if (result != null) {
-            cachedWidth = width;
-            cachedHeight = height;
+            // Previous frames and placeholders may still reference the old bitmap.
+            blurredBitmap = result;
+            dependentInvalidator.run();
+            invalidate();
         }
-        dependentInvalidator.run();
-        invalidate();
     }
 
     private Bitmap renderAspectFillBackground(Drawable drawable, int width, int height) {
@@ -251,24 +256,5 @@ public final class BlurredBackgroundView extends View {
 
     private int clampIndex(int index, int size) {
         return Math.max(0, Math.min(size - 1, index));
-    }
-
-    private void clearCache() {
-        backgroundBuildGeneration++;
-        backgroundBuildPending = false;
-        recycleBlurredBitmap();
-    }
-
-    private void recycleBlurredBitmap() {
-        recycleBitmap(blurredBitmap);
-        blurredBitmap = null;
-        cachedWidth = 0;
-        cachedHeight = 0;
-    }
-
-    private void recycleBitmap(Bitmap bitmap) {
-        if (bitmap != null && !bitmap.isRecycled()) {
-            bitmap.recycle();
-        }
     }
 }

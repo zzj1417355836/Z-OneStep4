@@ -7,6 +7,19 @@ import org.junit.Test;
 
 public class HostedSurfaceReusePolicyTest {
     @Test
+    public void relayoutReusesVisibleTaskOrPendingReveal() {
+        assertTrue(HostedSurfaceReusePolicy.canResumeSurface(true, true, false, true));
+        assertTrue(HostedSurfaceReusePolicy.canResumeSurface(true, true, true, false));
+    }
+
+    @Test
+    public void freshOrUnresolvedLaunchStillStarts() {
+        assertFalse(HostedSurfaceReusePolicy.canResumeSurface(false, true, false, true));
+        assertFalse(HostedSurfaceReusePolicy.canResumeSurface(true, false, true, false));
+        assertFalse(HostedSurfaceReusePolicy.canResumeSurface(true, true, false, false));
+    }
+
+    @Test
     public void pendingImageShareSkipsStaleTaskValidation() {
         assertFalse(HostedSurfaceReusePolicy.shouldValidateReusedTask(true));
         assertTrue(HostedSurfaceReusePolicy.shouldValidateReusedTask(false));

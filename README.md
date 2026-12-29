@@ -5,7 +5,7 @@
 <h1 align="center">Z-onestep4</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.9-4caf50" alt="当前版本 1.0.9">
+  <img src="https://img.shields.io/badge/Version-1.0.11-4caf50" alt="当前版本 1.0.11">
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84" alt="支持 Android 10 及以上版本">
   <img src="https://img.shields.io/badge/API-29--36-1976d2" alt="Android API 29 至 36">
   <img src="https://img.shields.io/badge/Root-Required-e53935" alt="需要 Root 或系统特权权限">

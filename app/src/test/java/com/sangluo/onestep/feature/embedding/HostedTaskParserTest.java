@@ -15,6 +15,29 @@ public class HostedTaskParserTest {
                     + "  taskId=42 visible=true topActivity=com.example.player/.Main\n";
 
     @Test
+    public void recoversOnlyTheHiddenTaskOnItsOwnDisplay() {
+        String stack = "RootTask id=2 displayId=0\n taskId=5 visible=true topActivity=home/.Home\n"
+                + "Stack id=8 displayId=12\n"
+                + " taskId=41 visible=false topActivity=ComponentInfo{app/.Main}\n";
+        assertTrue(HostedTaskParser.isHiddenOnEmptyDisplay(stack, 12, 41, "app"));
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(stack, 0, 41, "app"));
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(stack, 12, 42, "app"));
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(stack, 12, 41, "other"));
+    }
+
+    @Test
+    public void leavesVisibleOrUncertainSideTasksAlone() {
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(STACK_LIST, 12, 41, "com.example.player"));
+        String stack = "RootTask id=8 displayId=12\n taskId=41 visible=false topActivity=app/.Main\n";
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(stack
+                + "RootTask id=9 displayId=12\n taskId=45 visible=true topActivity=other/.Dialog",
+                12, 41, "app"));
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(
+                stack.replace("visible=false", ""), 12, 41, "app"));
+        assertFalse(HostedTaskParser.isHiddenOnEmptyDisplay(null, 12, 41, "app"));
+    }
+
+    @Test
     public void findsVisiblePackageOnTargetDisplay() {
         assertEquals(42, HostedTaskParser.findHostedTaskId(
                 STACK_LIST, 12, "com.example.player"));

@@ -141,6 +141,32 @@ public final class HostedTaskParser {
         return false;
     }
 
+    /** Recover only a known, explicitly hidden app on an otherwise blank display. */
+    public static boolean isHiddenOnEmptyDisplay(String stackList, int displayId,
+                                                 int taskId, String packageName) {
+        if (stackList == null || displayId <= 0 || taskId <= 0
+                || packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+        boolean onDisplay = false;
+        boolean hidden = false;
+        for (String raw : stackList.split("\n")) {
+            String line = raw.trim();
+            if (isDisplayContainerLine(line)) {
+                onDisplay = parseIntAfter(line, "displayId=") == displayId;
+            } else if (onDisplay && line.startsWith("taskId=")) {
+                if (!line.contains("visible=false")) {
+                    return false;
+                }
+                if (parseIntAfter(line, "taskId=") == taskId
+                        && parseTopActivity(line).startsWith(packageName + "/")) {
+                    hidden = true;
+                }
+            }
+        }
+        return hidden;
+    }
+
     public static String findVisibleTopActivity(
             String stackList, int targetDisplayId, String packageName) {
         if (stackList == null || packageName == null || packageName.isEmpty()) {

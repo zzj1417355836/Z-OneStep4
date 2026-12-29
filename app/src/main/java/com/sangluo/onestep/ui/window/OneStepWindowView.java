@@ -195,6 +195,21 @@ public final class OneStepWindowView extends FrameLayout {
         return hasInternalOverlay() || isDesktopHomeShown();
     }
 
+    /** Move the existing pager with its scroll position instead of rebuilding every icon. */
+    public void takeHiddenDesktopFrom(OneStepWindowView source) {
+        if (source == null || source == this || source.desktopHomeShown
+                || source.desktopHome == null || desktopHomeShown) {
+            return;
+        }
+        if (desktopHome != null) {
+            placeholder.removeView(desktopHome);
+        }
+        desktopHome = source.desktopHome;
+        source.placeholder.removeView(desktopHome);
+        source.desktopHome = null;
+        placeholder.addView(desktopHome, 0, matchFrame());
+    }
+
     public void showDesktopHome() {
         ensureDesktopHome();
         if (desktopHome == null) {

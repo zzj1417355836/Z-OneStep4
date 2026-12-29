@@ -19,6 +19,13 @@ public final class HostedSurfaceReusePolicy {
         return !taskResolved && !revealPending && !keepingVisibleDuringValidation;
     }
 
+    /** Only a proven visible task or its pending reveal can skip a duplicate start. */
+    public static boolean canResumeSurface(boolean existingDisplayWithoutPendingLaunch,
+                                           boolean resolved, boolean revealPending,
+                                           boolean visible) {
+        return existingDisplayWithoutPendingLaunch && resolved && (visible || revealPending);
+    }
+
     public static boolean shouldValidateReusedTask(boolean imageShareLaunchGuardActive) {
         return !imageShareLaunchGuardActive;
     }

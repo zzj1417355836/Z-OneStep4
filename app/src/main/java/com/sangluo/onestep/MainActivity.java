@@ -99,6 +99,7 @@ import com.sangluo.onestep.system.root.ShellCommandResult;
 import com.sangluo.onestep.system.root.ZygiskHookConfig;
 import com.sangluo.onestep.system.ui.SystemUiController;
 import com.sangluo.onestep.ui.background.BlurredBackgroundView;
+import com.sangluo.onestep.ui.background.DesktopWallpaper;
 import com.sangluo.onestep.ui.gesture.CornerTriggerGesturePolicy;
 import com.sangluo.onestep.ui.settings.SettingsPanelController;
 import com.sangluo.onestep.ui.topbar.TopPanelController;
@@ -216,9 +217,9 @@ public class MainActivity extends Activity {
     private static final long WINDOW_SWITCH_IDLE_WARMUP_THRESHOLD_MS = 3000L;
     private static final int SIDE_DISMISS_DISTANCE_DP = 48;
     private static final int SIDE_DISMISS_SETTLE_MS = 180;
-    private static final int WINDOW_SCALE_APPEAR_MS = 240;
-    private static final float WINDOW_SCALE_APPEAR_START = 0.82f;
-    private static final int MAIN_APP_REPLACE_FADE_OUT_MS = 160;
+    private static final int WINDOW_SCALE_APPEAR_MS = 150;
+    private static final float WINDOW_SCALE_APPEAR_START = 0.94f;
+    private static final int MAIN_APP_REPLACE_FADE_OUT_MS = 100;
     private static final int CORNER_TRIGGER_DISTANCE_DEFAULT_DP = 36;
     private static final int CORNER_TRIGGER_PREVIEW_HIDE_DELAY_MS = 2000;
     private static final int EXIT_FULLSCREEN_LAYOUT_DELAY_MS = 180;
@@ -580,6 +581,8 @@ public class MainActivity extends Activity {
     private EmbeddedStartEpochStore embeddedStartEpochStore;
     private FrameLayout workspace;
     private View screenContainerBackground;
+    private final Rect mainBackdrop = new Rect();
+    private final Rect secondMainBackdrop = new Rect();
     private FrameLayout rootContainer;
     private FrameLayout topChromeContainer;
     private LinearLayout topChromeContent;
@@ -596,6 +599,7 @@ public class MainActivity extends Activity {
     private WindowManager.LayoutParams mainPaneSwapWindowLayoutParams;
     private boolean mainPaneSwapWindowAttached;
     private BlurredBackgroundView oneStepBackgroundView;
+    private volatile DesktopWallpaper desktopWallpaper;
     private HorizontalScrollView topAppStripScrollView;
     private LinearLayout topAppStripRow;
     private int topAppStripOrderAnimationGeneration;
@@ -1554,7 +1558,18 @@ public class MainActivity extends Activity {
         }
         RootVirtualDisplayHost eventHost = findRootVirtualDisplayHost(displayId);
         int eventSlot = eventHost == null ? activeMainSlot : eventHost.getSlot();
-        if (eventHost != null && isMainPaneSlot(eventSlot)) {
+        if (eventHost != null && !isMainPaneSlot(eventSlot)) {
+            // HOME can demote a display before its app returns to the foreground.
+            // Only accept the assigned app's event on that same display.
+            LauncherApp sideApp = windowApps[eventSlot];
+            if (event == RootVirtualDisplayBridge.TASK_EVENT_MOVED_TO_FRONT
+                    && sideApp != null && TextUtils.equals(sideApp.packageName, packageName)
+                    && eventHost.isHostedSurfaceRevealPending(sideApp)) {
+                eventHost.onHostedTaskMovedToFront(sideApp, taskId, packageName);
+            }
+            return;
+        }
+        if (eventHost != null) {
             rootHost = eventHost;
             currentMainApp = windowApps[eventSlot];
         } else {
@@ -2249,12 +2264,7 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         rootContainer = root;
         root.setBackground(makeWallpaperFallback());
-        try {
-            root.setBackground(WallpaperManager.getInstance(this).getDrawable());
-        } catch (RuntimeException ignored) {
-            root.setBackground(makeWallpaperFallback());
-        }
-
+        prepareDesktopWallpaper(getSelectedBackgroundUri());
         oneStepBackgroundView = new BlurredBackgroundView(
                 this,
                 visualEffectExecutor,
@@ -2288,8 +2298,18 @@ public class MainActivity extends Activity {
         });
         root.addView(workspace, matchFrame());
 
-        screenContainerBackground = new View(this);
-        screenContainerBackground.setBackgroundColor(Color.BLACK);
+        // Let the existing blurred wallpaper show through fading main panes.
+        // Keep the dividers and side-window backing opaque.
+        screenContainerBackground = new View(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                int save = canvas.save();
+                canvas.clipOutRect(mainBackdrop);
+                canvas.clipOutRect(secondMainBackdrop);
+                canvas.drawColor(Color.BLACK);
+                canvas.restoreToCount(save);
+            }
+        };
         workspace.addView(screenContainerBackground, matchFrame());
 
         topChromeContainer = new FrameLayout(this);
@@ -2375,7 +2395,7 @@ public class MainActivity extends Activity {
 
         Rect[] targetRects = calculateWindowRects();
         suspendWindowInputRouting();
-        updateScreenContainerBackground();
+        updateScreenContainerBackground(targetRects);
         ensureWindowChildren();
         updateMainPaneSwapControl(targetRects);
 
@@ -2444,11 +2464,21 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void updateScreenContainerBackground() {
+    private void updateScreenContainerBackground(Rect[] frames) {
         if (screenContainerBackground == null) {
             return;
         }
         int topMargin = multiWindowMode ? getTopChromeHeight() : 0;
+        // Window frames use workspace coordinates, but this view starts below the chrome.
+        mainBackdrop.set(frames[activeMainSlot]);
+        mainBackdrop.offset(0, -topMargin);
+        secondMainBackdrop.setEmpty();
+        if (multiWindowMode && secondMainSlot >= 0) {
+            int other = activeMainSlot == firstMainSlot ? secondMainSlot : firstMainSlot;
+            secondMainBackdrop.set(frames[other]);
+            secondMainBackdrop.offset(0, -topMargin);
+        }
+        screenContainerBackground.invalidate();
         FrameLayout.LayoutParams layoutParams =
                 (FrameLayout.LayoutParams) screenContainerBackground.getLayoutParams();
         if (layoutParams.topMargin == topMargin) {
@@ -4651,28 +4681,34 @@ public class MainActivity extends Activity {
         return settingsStore == null ? null : settingsStore.getBackgroundUri();
     }
 
-    @SuppressLint("MissingPermission")
-    private Drawable loadCurrentListBackgroundDrawable() {
-        Uri selectedUri = getSelectedBackgroundUri();
-        if (selectedUri != null) {
-            try (InputStream inputStream = getContentResolver().openInputStream(selectedUri)) {
-                Drawable drawable = Drawable.createFromStream(inputStream, selectedUri.toString());
-                if (drawable != null) {
-                    return drawable;
-                }
-            } catch (IOException | RuntimeException ignored) {
+    private void prepareDesktopWallpaper(Uri uri) {
+        DesktopWallpaper selection = new DesktopWallpaper(uri);
+        desktopWallpaper = selection;
+        visualEffectExecutor.execute(() -> {
+            if (desktopWallpaper != selection) {
+                return;
             }
-        }
-        try {
-            return WallpaperManager.getInstance(this).getDrawable();
-        } catch (RuntimeException e) {
-            return makeWallpaperFallback();
-        }
+            selection.load(this, makeWallpaperFallback());
+            mainHandler.post(() -> {
+                if (!activityDestroyed && desktopWallpaper == selection) {
+                    rootContainer.setBackground(selection.drawable(this));
+                    selection.bindPendingViews();
+                }
+            });
+        });
+    }
+
+    private Drawable loadCurrentListBackgroundDrawable() {
+        DesktopWallpaper selection = desktopWallpaper;
+        Drawable drawable = selection == null ? null : selection.drawable(this);
+        return drawable == null ? makeWallpaperFallback() : drawable;
     }
 
     private void applyCurrentListBackground(ImageView target) {
         target.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        target.setImageDrawable(loadCurrentListBackgroundDrawable());
+        if (desktopWallpaper != null) {
+            desktopWallpaper.bind(target);
+        }
     }
 
     private void refreshTopChromeBackground() {
@@ -4821,21 +4857,13 @@ public class MainActivity extends Activity {
         }
         pendingDesktopHomeSlot = slot;
         embeddedSyncGenerations[slot]++;
-        windowViews[slot].setLiveAppVisible(false);
-        switchMainSlot(slot, true);
+        // Commit HOME and the outgoing app in one layout. Animating an empty
+        // slot first exposes its add button and a moving SurfaceView cutout.
+        switchMainSlot(slot, false);
     }
 
     private boolean isPendingDesktopHomeSlot(int slot) {
         return slot >= 0 && slot == pendingDesktopHomeSlot;
-    }
-
-    private void showPendingDesktopHomeAfterPromotion(int slot) {
-        if (!isPendingDesktopHomeSlot(slot) || slot != activeMainSlot) {
-            return;
-        }
-        pendingDesktopHomeSlot = -1;
-        windowViews[slot].showDesktopHome();
-        animateDesktopHomeAppear(slot);
     }
 
     private void replaceMainWithDesktopHome() {
@@ -5202,6 +5230,7 @@ public class MainActivity extends Activity {
             }
         }
         settingsStore.saveBackgroundUri(uri);
+        prepareDesktopWallpaper(uri);
         updateSettingsPageViews();
         refreshTopChromeBackground();
         rebuildDesktopHomeViews();
@@ -6936,38 +6965,12 @@ public class MainActivity extends Activity {
     }
 
     private void replaceDesktopHomeWithApp(LauncherApp app) {
-        int slot = activeMainSlot;
-        OneStepWindowView windowView = windowViews[slot];
-        if (windowView == null || !isDesktopHomeSlot(slot)) {
-            startAppInSlot(slot, app);
-            return;
-        }
-
-        final int replacementGeneration = ++mainContentReplacementGeneration;
-        mainContentReplacementPendingSlot = slot;
-        windowView.animate().cancel();
-        windowView.setScaleX(1f);
-        windowView.setScaleY(1f);
-        windowView.setTranslationX(0f);
-        windowView.setTranslationY(0f);
-        windowView.animate()
-                .alpha(0f)
-                .setDuration(MAIN_APP_REPLACE_FADE_OUT_MS)
-                .setInterpolator(new AccelerateDecelerateInterpolator())
-                .withEndAction(() -> {
-                    if (replacementGeneration != mainContentReplacementGeneration) {
-                        return;
-                    }
-                    mainContentReplacementPendingSlot = -1;
-                    if (activityDestroyed || slot != activeMainSlot
-                            || !isDesktopHomeSlot(slot)) {
-                        windowView.setAlpha(1f);
-                        return;
-                    }
-                    windowView.hideDesktopHome();
-                    startAppInSlot(slot, app, true, true);
-                })
-                .start();
+        // SurfaceView has its own compositor layer. Scaling the parent during
+        // launch can expose black edges when the app's first buffer arrives.
+        OneStepWindowView window = windowViews[activeMainSlot];
+        resetWindowTransform(window);
+        window.setAlpha(1f);
+        startAppInSlot(activeMainSlot, app, false, false);
     }
 
     private void replaceMainWithInternalSettings() {
@@ -7138,7 +7141,12 @@ public class MainActivity extends Activity {
         windowView.setScaleY(WINDOW_SCALE_APPEAR_START);
         windowView.setAlpha(fadeIn ? 0f : 1f);
         windowView.post(() -> {
-            if (isWindowAnimationRunning() || !stillCurrent.getAsBoolean()) {
+            if (activityDestroyed || !stillCurrent.getAsBoolean()) {
+                return;
+            }
+            if (isWindowAnimationRunning()) {
+                // A frame animation took over the transform before the first draw.
+                windowView.setAlpha(1f);
                 return;
             }
             windowView.animate().cancel();
@@ -8096,12 +8104,30 @@ public class MainActivity extends Activity {
         if (!dualMainLayout) {
             mainOnLeft = !mainOnLeft;
         }
+        if (isPendingDesktopHomeSlot(newMainSlot)) {
+            pendingDesktopHomeSlot = -1;
+            windowViews[newMainSlot].takeHiddenDesktopFrom(windowViews[oldMainSlot]);
+            windowViews[newMainSlot].showDesktopHome();
+        }
         updateTopNavigationControls();
         applyWindowLayout(animate, () -> {
             startPendingMainAppAfterPromotion(newMainSlot);
             showPendingInternalSettingsAfterPromotion(newMainSlot);
-            showPendingDesktopHomeAfterPromotion(newMainSlot);
             refreshEmbeddedSlotsAfterRoleChange(oldMainSlot, newMainSlot);
+            if (isDesktopHomeSlot(newMainSlot) && oldHost instanceof RootVirtualDisplayHost
+                    && isWindowSlotEnabled(oldMainSlot)) {
+                // Wait for the new frames before checking whether HOME displaced the task.
+                int generation = mainSlotSwitchGeneration;
+                LauncherApp outgoing = windowApps[oldMainSlot];
+                workspace.postOnAnimation(() -> {
+                    if (!activityDestroyed && generation == mainSlotSwitchGeneration
+                            && activeMainSlot == newMainSlot && isDesktopHomeSlot(newMainSlot)
+                            && embeddedHosts[oldMainSlot] == oldHost && outgoing != null
+                            && windowApps[oldMainSlot] == outgoing) {
+                        ((RootVirtualDisplayHost) oldHost).checkSideTaskAfterHome(outgoing);
+                    }
+                });
+            }
             LauncherApp newMainApp = windowApps[newMainSlot];
             if (hasRoutedLaunchIntent(newMainApp)) {
                 syncEmbeddedSlot(newMainSlot);

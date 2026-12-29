@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.app.Presentation;
 import android.app.WallpaperManager;
@@ -331,6 +332,7 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
     private String hostedSurfaceRevealInstanceKey;
     private int hostedSurfaceRevealDisplayId = -1;
     private int hostedSurfaceRevealGeneration;
+    private int scheduledRevealGeneration = -1;
     private Runnable hostedSurfaceRevealedCallback;
     private String hostedSurfaceRevealCallbackInstanceKey;
     private int displayWidth;
@@ -374,10 +376,10 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
     private int backExitCheckGeneration;
     private int systemResumeExitCheckGeneration;
     private boolean surfaceDetached;
+    private int surfaceChangeGeneration;
     private int displayReleaseGeneration;
     private boolean virtualDisplayCreationInProgress;
     private int virtualDisplayCreateGeneration;
-    private volatile boolean taskResolutionInFlight;
     private volatile boolean rootInputBridgeRecoveryScheduled;
     private boolean inputDispatchRunning;
     private boolean inputDispatchClosed;
@@ -1399,6 +1401,47 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         return currentApp != null && expectedApp.isSameInstance(currentApp);
     }
 
+    void checkSideTaskAfterHome(LauncherApp app) {
+        if (!rootAvailable || app == null || app.isHomeEntry() || !hasResolvedHostedTask(app)
+                || isHostedSurfaceRevealPending(app) || isImageShareValidationGuardActive(app)) {
+            return;
+        }
+        int targetDisplay = displayId;
+        int targetTask = hostedTaskId;
+        int token = taskResolutionToken;
+        int epoch = callbacks.embeddedStartEpoch();
+        try {
+            rootExecutor.execute(() -> {
+                ShellCommandResult result = runPrivilegedCommand(
+                        TASK_STACK_LIST_COMMAND, "check side task after HOME", false);
+                if (result.exitCode != 0 || !HostedTaskParser.isHiddenOnEmptyDisplay(
+                        result.output, targetDisplay, targetTask, app.packageName)) {
+                    return;
+                }
+                mainHandler.post(() -> {
+                    if (token != taskResolutionToken || displayId != targetDisplay
+                            || callbacks.isActivityDestroyed() || !surfaceView.isShown()
+                            || callbacks.isWindowFrameAnimationRunning()
+                            || !matchesHostedTask(app, targetTask) || !shouldRunEmbeddedStart(epoch)
+                            || callbacks.isMainPaneSlot(slot) || !callbacks.isWindowSlotEnabled(slot)
+                            || embeddedSlotClosing[slot] || isHostedSurfaceRevealPending(app)
+                            || isImageShareValidationGuardActive(app)) {
+                        return;
+                    }
+                    KeyguardManager keyguard = owner.getSystemService(KeyguardManager.class);
+                    if (keyguard == null || keyguard.isKeyguardLocked()) {
+                        return;
+                    }
+                    Log.i(TAG, "Restore hidden side task after HOME: slot=" + slot
+                            + ", display=" + displayId + ", task=" + targetTask);
+                    restart(app);
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // The activity has already shut down its executor.
+        }
+    }
+
     void checkHostedTaskAfterSystemTaskChange() {
         if (displayId <= DEFAULT_DISPLAY_ID || !isMainDisplaySlot(slot)
                 || embeddedSlotClosing[slot]) {
@@ -1481,6 +1524,9 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
             return false;
         }
 
+        // An older visibility scan must not restart a task now confirmed in front.
+        hostedTaskValidationGeneration++;
+        hostedTaskValidationInFlight = false;
         hostedTaskId = taskId;
         if (isHostedSurfaceRevealPending(expectedApp)) {
             Log.i(TAG, "Reveal hosted launch UI: slot=" + slot
@@ -1515,7 +1561,6 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
     public void invalidateTaskResolution() {
         backExitCheckGeneration++;
         taskResolutionToken++;
-        taskResolutionInFlight = false;
         hostedTaskId = -1;
         hostedTaskValidationGeneration++;
         hostedTaskValidationInFlight = false;
@@ -1698,6 +1743,7 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
 
     @Override
     public void release() {
+        surfaceChangeGeneration++;
         shutdownInputDispatch();
         invalidateDisplayImePolicySetup();
         // The owning activity defers this call during HOME-driven instance replacement so the
@@ -1725,6 +1771,7 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        int generation = ++surfaceChangeGeneration;
         if (embeddedSlotClosing[slot]) {
             return;
         }
@@ -1733,6 +1780,7 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         if (viewWidth <= 0 || viewHeight <= 0 || !isAvailable()) {
             return;
         }
+        boolean resumeExisting = hasVirtualDisplay() && pendingApp == null;
         LauncherApp appToStart = pendingApp;
         if (appToStart == null && slot >= 0 && slot < MAX_WINDOWS) {
             appToStart = windowApps[slot];
@@ -1745,6 +1793,18 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         } else {
             if (surfaceDetached) {
                 attachVirtualDisplaySurface(holder);
+                if (surfaceDetached) {
+                    // A recreated Surface may not yet accept output during wake-up.
+                    // Retry once, never across a new Surface or display lifetime.
+                    int expectedDisplay = displayId;
+                    surfaceView.postOnAnimation(() -> {
+                        if (generation == surfaceChangeGeneration && surfaceDetached
+                                && displayId == expectedDisplay && !embeddedSlotClosing[slot]
+                                && surfaceView.isAttachedToWindow() && isAvailable()) {
+                            attachVirtualDisplaySurface(holder);
+                        }
+                    });
+                }
             }
             if (callbacks.isWindowFrameAnimationRunning()) {
                 return;
@@ -1754,6 +1814,12 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
             }
         }
         if (appToStart != null && displayId >= 0) {
+            // Relayout and wake-up can deliver multiple size callbacks for one task.
+            if (HostedSurfaceReusePolicy.canResumeSurface(resumeExisting,
+                    hasResolvedHostedTask(appToStart), isHostedSurfaceRevealPending(appToStart),
+                    hostedSurfaceAlpha > 0f)) {
+                return;
+            }
             pendingApp = null;
             start(appToStart);
         }
@@ -1761,6 +1827,7 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceChangeGeneration++;
         // SurfaceView may recreate its Surface during visibility and layout changes. Keep the
         // display/task and reattach in surfaceChanged instead of creating another SF output.
         detachVirtualDisplaySurface();
@@ -2997,70 +3064,64 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
         if (bridgePrewarmOnly || !canResolveHostedTask() || hostedTaskId > 0) {
             return;
         }
-        int token = ++taskResolutionToken;
-        for (int delayMs : HOSTED_TASK_RESOLUTION_DELAYS_MS) {
-            mainHandler.postDelayed(() -> {
-                if (token == taskResolutionToken && hostedTaskId <= 0) {
-                    resolveHostedTask(reason, token);
-                }
-            }, delayMs);
-        }
+        scheduleTaskScan(reason, ++taskResolutionToken, displayId, windowApps[slot], 0);
     }
 
     private boolean canResolveHostedTask() {
         return displayId > DEFAULT_DISPLAY_ID
-                && slot >= 0
-                && slot < MAX_WINDOWS
-                && windowApps[slot] != null
-                && callbacks.isWindowSlotEnabled(slot)
-                && isAvailable()
+                && slot >= 0 && slot < MAX_WINDOWS && !embeddedSlotClosing[slot]
+                && windowApps[slot] != null && !callbacks.isActivityDestroyed()
+                && callbacks.isWindowSlotEnabled(slot) && isAvailable()
                 && !callbacks.suppressEmbeddedStarts();
     }
 
-    private void resolveHostedTask(String reason, int token) {
-        final int targetDisplayId = displayId;
-        final LauncherApp targetApp = slot >= 0 && slot < MAX_WINDOWS
-                ? windowApps[slot] : null;
-        if (!canResolveHostedTask() || hostedTaskId > 0 || taskResolutionInFlight) {
+    private boolean isCurrentScan(int token, int display, LauncherApp app) {
+        return token == taskResolutionToken && display == displayId && hostedTaskId <= 0
+                && canResolveHostedTask() && app.isSameInstance(windowApps[slot]);
+    }
+
+    // Chain attempts so one slow shell command cannot consume all remaining retries.
+    private void scheduleTaskScan(String reason, int token, int display, LauncherApp app,
+                                  int attempt) {
+        if (attempt >= HOSTED_TASK_RESOLUTION_DELAYS_MS.length) {
             return;
         }
-        if (!rootAvailable) {
-            showRootAuthorizationHintIfContentUnavailable();
-            return;
-        }
-        taskResolutionInFlight = true;
-        try {
-            rootExecutor.execute(() -> {
-                try {
-                    if (token != taskResolutionToken || !canResolveHostedTask()) {
+        int delay = HOSTED_TASK_RESOLUTION_DELAYS_MS[attempt]
+                - (attempt == 0 ? 0 : HOSTED_TASK_RESOLUTION_DELAYS_MS[attempt - 1]);
+        mainHandler.postDelayed(() -> {
+            if (!isCurrentScan(token, display, app)) {
+                return;
+            }
+            if (!rootAvailable) {
+                showRootAuthorizationHintIfContentUnavailable();
+                return;
+            }
+            try {
+                rootExecutor.execute(() -> {
+                    if (token != taskResolutionToken || display != displayId || hostedTaskId > 0) {
                         return;
                     }
-                    ShellCommandResult stackList = runPrivilegedCommand(
+                    ShellCommandResult result = runPrivilegedCommand(
                             TASK_STACK_LIST_COMMAND, "resolve task after " + reason, false);
-                    if (token != taskResolutionToken || targetDisplayId != displayId) {
-                        return;
-                    }
-                    if (stackList.exitCode != 0 || TextUtils.isEmpty(stackList.output)) {
-                        Log.w(TAG, "Hosted task scan empty after " + reason);
-                        return;
-                    }
-                    int resolvedTaskId = findVisibleHostedTaskId(
-                            stackList.output, targetDisplayId, targetApp);
-                    if (resolvedTaskId > 0) {
-                        hostedTaskId = resolvedTaskId;
-                        Log.i(TAG, "Resolved hosted task: slot=" + slot
-                                + ", display=" + targetDisplayId
-                                + ", taskId=" + resolvedTaskId);
-                        mainHandler.post(() -> scheduleHostedSurfaceReveal(
-                                targetApp, targetDisplayId));
-                    }
-                } finally {
-                    taskResolutionInFlight = false;
-                }
-            });
-        } catch (RuntimeException e) {
-            taskResolutionInFlight = false;
-        }
+                    int task = result.exitCode == 0 && !TextUtils.isEmpty(result.output)
+                            ? findVisibleHostedTaskId(result.output, display, app) : -1;
+                    mainHandler.post(() -> {
+                        // A newer launch or a foreground event owns the slot now.
+                        if (!isCurrentScan(token, display, app)) {
+                            return;
+                        }
+                        if (task <= 0) {
+                            scheduleTaskScan(reason, token, display, app, attempt + 1);
+                            return;
+                        }
+                        hostedTaskId = task;
+                        scheduleHostedSurfaceReveal(app, display);
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Host released.
+            }
+        }, delay);
     }
 
     private int findHostedTaskId(String stackList, int targetDisplayId, LauncherApp app) {
@@ -3105,9 +3166,15 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
     }
 
     private void scheduleHostedSurfaceReveal(LauncherApp app, int targetDisplayId) {
+        if (!isHostedSurfaceRevealPending(app) || targetDisplayId != displayId
+                || surfaceDetached || scheduledRevealGeneration == hostedSurfaceRevealGeneration) {
+            return;
+        }
         final int generation = hostedSurfaceRevealGeneration;
+        scheduledRevealGeneration = generation;
         mainHandler.postDelayed(() -> {
             if (generation == hostedSurfaceRevealGeneration) {
+                scheduledRevealGeneration = -1;
                 revealHostedSurfaceIfCurrent(app, targetDisplayId);
             }
         }, HOSTED_SURFACE_REVEAL_AFTER_VISIBLE_MS);
@@ -3115,8 +3182,8 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
 
     private void revealHostedSurfaceIfCurrent(LauncherApp app, int targetDisplayId) {
         if (app == null || !isHostedSurfaceRevealPending(app)
-                || targetDisplayId != displayId || hostedTaskId <= 0
-                || embeddedSlotClosing[slot]) {
+                || targetDisplayId != displayId || hostedTaskId <= 0 || surfaceDetached
+                || callbacks.isActivityDestroyed() || embeddedSlotClosing[slot]) {
             return;
         }
         LauncherApp currentApp = slot >= 0 && slot < MAX_WINDOWS ? windowApps[slot] : null;
@@ -3775,6 +3842,9 @@ public final class RootVirtualDisplayHost implements EmbeddedAppHost,
             displayReleaseGeneration++;
             if (setHostedDisplaySurface(holder.getSurface())) {
                 surfaceDetached = false;
+                if (hostedTaskId > 0) {
+                    scheduleHostedSurfaceReveal(windowApps[slot], displayId);
+                }
             } else {
                 throw new IllegalStateException("virtual display surface rejected");
             }
